@@ -1,5 +1,5 @@
 # Common development tasks and utilities
-.PHONY: help init-all init-dev init-demo init-test reset-db-1-data--demo reset-db-1-data--test reset-db-2-schema--demo \
+.PHONY: help test-recommender init-all init-dev init-demo init-test reset-db-1-data--demo reset-db-1-data--test reset-db-2-schema--demo \
 reset-db-2-schema--test reset-db-3-schema-and-history--demo reset-db-3-schema-and-history--test re-seed-demo \
 re-seed-demo-force seed-from-gen-demo seed-from-gen-test seed-static-demo seed-static-test export-demo-data \
 export-demo-seed import-demo-seed-to-test refresh-test-seed-from-demo test \
@@ -469,6 +469,10 @@ test-unit:
 	@echo "Testing: Pydantic models, utilities, exceptions, configuration"
 	pytest test/api/unit/ -v --durations=0 --durations-min=0.5
 
+test-recommender:
+	@echo "Running recommender engine subproject tests (no external dependencies required)..."
+	cd recommender && pytest
+
 test-db:
 	@echo "Running database tests (database server required)..."
 	@echo "Testing: repositories, services, database operations"
@@ -577,6 +581,7 @@ ontology-json:
 install:
 	@echo "Installing project dependencies..."
 	pip install -r requirements.txt
+	pip install -e ./recommender
 
 install-dev: install
 	@echo "Installing development dependencies..."

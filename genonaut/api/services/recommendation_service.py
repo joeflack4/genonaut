@@ -1,10 +1,13 @@
 """Recommendation service for business logic operations."""
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Set
 from uuid import UUID
 from sqlalchemy.orm import Session
 
-from genonaut.db.schema import Recommendation, UserInteraction
+from genonaut_recommender import ALGORITHM_VERSION as ENGINE_ALGORITHM_VERSION, ScoredContent
+
+from genonaut.db.schema import Recommendation
+from genonaut.api.services.recommendation_engine import rank_for_user
 from genonaut.api.repositories.recommendation_repository import RecommendationRepository
 from genonaut.api.repositories.user_repository import UserRepository
 from genonaut.api.repositories.content_repository import ContentRepository
@@ -97,27 +100,35 @@ class RecommendationService:
         algorithm_version: str,
         limit: int = 10,
     ) -> List[Recommendation]:
-        """Generate recommendations for a user.
+        """Return up to ``limit`` unserved recommendations, generating new ones if needed.
 
-        Currently returns existing unserved recommendations or falls back to the
-        general user recommendation listing. Acts as a placeholder for a future
-        generation pipeline while keeping the API functional for integration tests.
+        Existing unserved recommendations are returned first. If there are fewer than ``limit``, the tag-affinity
+        engine generates the rest (skipping content that already has an unserved recommendation).
+
+        Args:
+            user_id: User ID
+            algorithm_version: Algorithm version label stored on new recommendations
+            limit: Maximum number of recommendations to return
+
+        Returns:
+            List of recommendations (existing unserved first, then newly generated)
+
+        Raises:
+            EntityNotFoundError: If user not found
+            ValidationError: If the user is inactive
         """
+        existing = self.get_user_recommendations(user_id=user_id, limit=limit, unserved_only=True)
+        if len(existing) >= limit:
+            return existing[:limit]
 
-        recommendations = self.get_user_recommendations(
+        new = self.generate_recommendations_for_user(
             user_id=user_id,
-            limit=limit,
-            unserved_only=True,
+            algorithm_version=algorithm_version,
+            limit=limit - len(existing),
+            exclude_content_ids={rec.content_item_id for rec in existing if rec.content_item_id is not None},
         )
+        return existing + new
 
-        if recommendations:
-            return recommendations[:limit]
-
-        return self.get_user_recommendations(
-            user_id=user_id,
-            limit=limit,
-        )
-    
     def create_recommendation(
         self,
         user_id_or_data = None,
@@ -391,18 +402,23 @@ class RecommendationService:
         self,
         user_id: UUID,
         algorithm_version: str,
-        limit: int = 10
+        limit: int = 10,
+        exclude_content_ids: Optional[Set[int]] = None,
     ) -> List[Recommendation]:
-        """Generate recommendations for a specific user.
-        
+        """Generate and store recommendations for a user with the tag-affinity engine.
+
+        Uses the user's favorite tags, tag ratings, interactions and bookmarks to rank public content
+        (see ``recommender/README.md``). Each stored recommendation's metadata explains its score.
+
         Args:
             user_id: User ID
-            algorithm_version: Algorithm version to use
+            algorithm_version: Algorithm version label to store on each recommendation
             limit: Maximum number of recommendations to generate
-            
+            exclude_content_ids: Content ids to skip (e.g. already recommended)
+
         Returns:
-            List of generated recommendations
-            
+            List of generated recommendations, best first
+
         Raises:
             EntityNotFoundError: If user not found
             ValidationError: If validation fails
@@ -411,64 +427,44 @@ class RecommendationService:
         user = self.user_repository.get_or_404(user_id)
         if not user.is_active:
             raise ValidationError("Cannot generate recommendations for inactive users")
-        
-        # Get available content items (excluding private content for now)
-        available_content = self.content_repository.get_public_content(limit=100)
-        
+        if limit <= 0:
+            return []
+
+        # Rank candidates with the engine
+        ranked = self._rank_content_for_user(user, limit, exclude_content_ids or set())
+
+        # Persist the ranked results
         recommendations = []
-        for content in available_content[:limit]:
-            # Calculate recommendation score using similarity calculation
-            score = self._calculate_content_similarity(user, content)
-            
-            # Create recommendation
+        for scored in ranked:
             recommendation = self.create_recommendation({
                 'user_id': user_id,
-                'content_item_id': content.id,
-                'recommendation_score': score,
+                'content_item_id': scored.content_id,
+                'recommendation_score': scored.score,
                 'algorithm_version': algorithm_version,
-                'metadata': {'generated_by': 'generate_recommendations_for_user'}
+                'metadata': {
+                    'generated_by': 'generate_recommendations_for_user',
+                    'engine': ENGINE_ALGORITHM_VERSION,
+                    **scored.explanation(),
+                },
             })
             recommendations.append(recommendation)
-        
+
         return recommendations
-    
-    def _calculate_content_similarity(self, user, content_item) -> float:
-        """Calculate similarity score between user and content.
-        
-        This is a placeholder implementation for the recommendation algorithm.
-        In a real system, this would use ML models, collaborative filtering, etc.
-        
+
+    def _rank_content_for_user(self, user, limit: int, exclude_content_ids: Set[int]) -> List[ScoredContent]:
+        """Rank candidate content for a user with the tag-affinity engine.
+
+        Kept as a separate method so tests can stub out the ranking step.
+
         Args:
-            user: User object
-            content_item: ContentItem object
-            
+            user: User ORM instance
+            limit: Maximum number of results
+            exclude_content_ids: Content ids to skip
+
         Returns:
-            Similarity score between 0.0 and 1.0
+            Ranked ScoredContent, best first
         """
-        # Placeholder algorithm - in practice this would be much more sophisticated
-        # For now, return a reasonable score based on simple heuristics
-        
-        base_score = 0.5  # Default baseline score
-        
-        # Boost score if user has interacted with similar content types
-        user_interactions = self.repository.db.query(UserInteraction).filter(
-            UserInteraction.user_id == user.id
-        ).all()
-        
-        similar_content_interactions = [
-            interaction for interaction in user_interactions
-            if interaction.content_item and interaction.content_item.content_type == content_item.content_type
-        ]
-        
-        if similar_content_interactions:
-            base_score += 0.2  # Boost for familiar content type
-        
-        # Add some randomization to avoid always returning the same scores
-        import random
-        random_factor = random.uniform(-0.1, 0.3)
-        
-        final_score = min(1.0, max(0.0, base_score + random_factor))
-        return round(final_score, 2)
+        return rank_for_user(self.repository.db, user, limit=limit, exclude_content_ids=exclude_content_ids)
 
     def get_served_recommendations(
         self, 
