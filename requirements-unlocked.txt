@@ -18,6 +18,9 @@ tabulate
 typer
 uvicorn[standard]
 
+# local subprojects (installed separately: pip install -e ./recommender)
+# genonaut-recommender
+
 # dev dependencies
 alembic  # data migrations
 celery-types

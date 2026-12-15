@@ -694,16 +694,15 @@ class TestRecommendationService:
         """Test generating recommendations for a user."""
         service = RecommendationService(test_db_session)
         
-        # Mock the recommendation algorithm
-        with patch.object(service, '_calculate_content_similarity', return_value=0.8):
-            recommendations = service.generate_recommendations_for_user(
-                sample_user.id, 
-                algorithm_version="v1.0", 
-                limit=5
-            )
-            
-            assert len(recommendations) >= 1
-            assert all(r.user_id == sample_user.id for r in recommendations)
+        recommendations = service.generate_recommendations_for_user(
+            sample_user.id,
+            algorithm_version="v1.0",
+            limit=5
+        )
+
+        assert len(recommendations) >= 1
+        assert all(r.user_id == sample_user.id for r in recommendations)
+        assert all(0.0 <= r.recommendation_score <= 1.0 for r in recommendations)
     
     def test_get_served_recommendations(self, test_db_session, sample_user, sample_content):
         """Test getting served recommendations."""

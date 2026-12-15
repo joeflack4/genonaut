@@ -28,6 +28,9 @@ COPY . .
 # This makes the genonaut package available on PYTHONPATH
 RUN pip install -e .
 
+# Install the recommender engine subproject (genonaut_recommender)
+RUN pip install -e ./recommender
+
 # Expose ports
 # 8001 - API service
 # 8189 - Image generation mock service

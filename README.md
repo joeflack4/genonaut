@@ -14,7 +14,7 @@ Core features
 - **Tag System**: Hierarchical tag organization with 127+ curated tags, polyhierarchy support, and gallery filtering.
 - **Bookmarks & Favorites**: Save and organize your favorite images into hierarchical categories. Pin important bookmarks, add notes, control privacy, and sort by rating or date. Automatically creates an "Uncategorized" category for easy organization.
 - **Recommenders**: Automatically generate works based on your preferences and use cases. Explore novel combinations /
-directions.
+directions. The tag-based recommender engine lives in its own subproject: [recommender/](recommender/README.md).
 - **Community**: Browse and auto-generate based on popular community trends, and other users like you.
 - **Content Moderation**: Automatic content flagging system with risk assessment and admin management tools.
 
@@ -63,7 +63,7 @@ Prerequisites
 
 Installation steps:
 1. Create virtual environment: `virtualenv env/python_venv`, and activate it.
-2. `pip install -r requirements.txt`
+2. `pip install -r requirements.txt`, then `pip install -e ./recommender` (or just `make install`, which does both)
 3. Create Postgres DB
   - Create your `.env` file (see "Environment variables" below)
   - Run: `make init` or `python -m genonaut.db.init`
@@ -168,6 +168,7 @@ Genonaut uses a three-tier testing approach: unit tests (no dependencies), datab
 ```bash
 # Quick testing during development
 make test-unit              # Unit tests only (< 10 seconds)
+make test-recommender       # Recommender engine subproject tests (< 1 second)
 make test-db                # Database tests (30-60 seconds)
 make test-api               # API integration tests (2-5 minutes)
 make frontend-test-unit
