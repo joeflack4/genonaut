@@ -1007,3 +1007,28 @@ def aggregate_generation_metrics_hourly(reference_time: Optional[str] = None) ->
         }
     finally:
         db.close()
+
+
+@celery_app.task(name="genonaut.worker.tasks.backfill_content_embeddings")
+def backfill_content_embeddings(batch_size: int = 32, max_batches: int = 20) -> Dict[str, Any]:
+    """Create CLIP image/prompt embeddings for content that has none (new content and existing backlog).
+
+    Safe to schedule on a short interval: each run handles up to ``max_batches`` batches. Uses the embedder named by
+    ``GENONAUT_EMBEDDER`` (CLIP by default, runs locally; no paid API).
+    """
+    from genonaut.embeddings.backfill import backfill_embeddings
+
+    db = next(get_database_session())
+    try:
+        total = {"processed": 0, "images": 0, "prompts": 0, "image_files_missing": 0}
+        after_id = 0
+        for _ in range(max_batches):
+            stats = backfill_embeddings(db, batch_size=batch_size, after_id=after_id)
+            if not stats["processed"]:
+                break
+            after_id = stats["last_id"]
+            for key in total:
+                total[key] += stats[key]
+        return total
+    finally:
+        db.close()

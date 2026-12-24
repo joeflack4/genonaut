@@ -8,7 +8,8 @@ converts them into engine types.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from datetime import datetime
+from dataclasses import dataclass, replace
 from typing import Collection, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from uuid import UUID
 
@@ -25,18 +26,21 @@ from genonaut.db.schema import (
     User,
     UserInteraction,
 )
+from genonaut.api.services.embedding_store import load_embeddings, nearest_content_ids
 from genonaut_recommender import (
     ContentFeatures,
     Interaction,
     ScoredContent,
     ScoringConfig,
     UserProfile,
+    build_taste_vectors,
     rank_content,
 )
 
 # Pool-size limits keep generation fast on large tables
 MAX_HISTORY_INTERACTIONS = 1000
 MAX_HISTORY_BOOKMARKS = 500
+SIMILARITY_CANDIDATE_POOL = 200
 RECENT_CANDIDATE_POOL = 300
 TAG_CANDIDATE_POOL = 300
 TOP_AFFINITY_TAGS_FOR_POOL = 20
@@ -210,7 +214,9 @@ def top_affinity_tags(profile: UserProfile, history_items: Mapping[int, ContentF
     return [tag for tag, _ in ranked[:limit]]
 
 
-def load_candidates(db: Session, preferred_tags: Sequence[str]) -> List[ContentFeatures]:
+def load_candidates(
+    db: Session, preferred_tags: Sequence[str], similar_ids: Sequence[int] = ()
+) -> List[ContentFeatures]:
     """Build the candidate pool: recent public content plus public content carrying the user's top tags.
 
     Only regular ``content_items`` are candidates, because ``recommendations.content_item_id`` references that table.
@@ -218,6 +224,7 @@ def load_candidates(db: Session, preferred_tags: Sequence[str]) -> List[ContentF
     Args:
         db: Session.
         preferred_tags: Tag ids to pull extra candidates for.
+        similar_ids: Content ids found by CLIP nearest-neighbour search on the user's taste vectors.
 
     Returns:
         Candidate ContentFeatures (unique by id).
@@ -243,6 +250,12 @@ def load_candidates(db: Session, preferred_tags: Sequence[str]) -> List[ContentF
             if ids:
                 for row in db.query(ContentItem).filter(ContentItem.id.in_(ids), public):
                     rows[row.id] = row
+
+    # Similarity-driven retrieval: items that look / read like what the user liked, whatever their tags
+    extra = [int(cid) for cid in similar_ids if int(cid) not in rows]
+    if extra:
+        for row in db.query(ContentItem).filter(ContentItem.id.in_(extra), public):
+            rows[row.id] = row
 
     tags = _load_content_tags(db, list(rows))
     return list(_to_features(rows.values(), tags).values())
@@ -283,6 +296,37 @@ def _is_uuid(value: str) -> bool:
         return False
 
 
+def _with_embeddings(item: ContentFeatures, embs: Mapping[str, Sequence[float]]) -> ContentFeatures:
+    """Return ``item`` with its image/prompt embeddings set (unchanged if it has none)."""
+    if not embs:
+        return item
+    return replace(item, image_embedding=tuple(embs["image"]) if "image" in embs else None,
+                   prompt_embedding=tuple(embs["prompt"]) if "prompt" in embs else None)
+
+
+def _attach_embeddings(db: Session, items: Sequence[ContentFeatures]) -> List[ContentFeatures]:
+    """Attach stored CLIP embeddings to candidates (those without any keep tag-only scoring)."""
+    embeddings = load_embeddings(db, [i.content_id for i in items])
+    return [_with_embeddings(i, embeddings.get(i.content_id, {})) for i in items]
+
+
+def _attach_history_embeddings(
+    db: Session, profile: UserProfile, history: Mapping[int, ContentFeatures]
+) -> Tuple[Dict[int, ContentFeatures], List[int]]:
+    """Attach embeddings to history items and find content nearest to the user's taste vectors.
+
+    Returns:
+        (history with embeddings, ids of similar public content; empty when the user has no embedded history).
+    """
+    embeddings = load_embeddings(db, list(history))
+    with_emb = {cid: _with_embeddings(item, embeddings.get(cid, {})) for cid, item in history.items()}
+    if not embeddings:
+        return with_emb, []
+    taste = build_taste_vectors(profile, with_emb, ScoringConfig(), datetime.utcnow())
+    similar = nearest_content_ids(db, taste, SIMILARITY_CANDIDATE_POOL) if taste else []
+    return with_emb, similar
+
+
 def load_engine_inputs(db: Session, user: User) -> EngineInputs:
     """Load all engine inputs for a user.
 
@@ -295,7 +339,9 @@ def load_engine_inputs(db: Session, user: User) -> EngineInputs:
     """
     profile, seen_ids = load_user_profile(db, user)
     history = load_history_items(db, seen_ids)
-    candidates = load_candidates(db, top_affinity_tags(profile, history, TOP_AFFINITY_TAGS_FOR_POOL))
+    history, similar_ids = _attach_history_embeddings(db, profile, history)
+    candidates = load_candidates(db, top_affinity_tags(profile, history, TOP_AFFINITY_TAGS_FOR_POOL), similar_ids)
+    candidates = _attach_embeddings(db, candidates)
     candidate_tags = {tag for c in candidates for tag in c.tag_ids}
     return EngineInputs(
         profile=profile,

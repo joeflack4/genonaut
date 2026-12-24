@@ -17,6 +17,7 @@ from .models import (
     ScoringConfig,
     UserProfile,
 )
+from .similarity import build_taste_vectors, cosine, similarity_component
 from .scoring import ALGORITHM_VERSION, UserContext, build_user_context, rank_content, score_content
 
 __version__ = "0.1.0"
@@ -30,7 +31,10 @@ __all__ = [
     "ScoringConfig",
     "UserContext",
     "UserProfile",
+    "build_taste_vectors",
     "build_user_context",
+    "cosine",
     "rank_content",
     "score_content",
+    "similarity_component",
 ]
