@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
-from .models import ContentFeatures, ContentId, ScoringConfig, UserProfile
+from .models import ContentFeatures, ContentId, Interaction, ScoringConfig, UserProfile
 from .scoring import rank_content
 
 
@@ -62,3 +62,36 @@ def evaluate(
         "users": len(cases),
         "ms_per_user": 1000.0 * elapsed / len(cases),
     }
+
+
+POSITIVE_TYPES = frozenset({"like", "favorite", "bookmark", "share", "download"})
+
+
+def temporal_split_case(
+    interactions: Sequence[Interaction],
+    items: Mapping[ContentId, ContentFeatures],
+    holdout_fraction: float = 0.3,
+    min_train: int = 3,
+    min_holdout: int = 1,
+):
+    """Build an EvalCase from one user's real interactions by holding out their latest positives.
+
+    The earliest ``1 - holdout_fraction`` of the user's interactions become the profile; positive interactions
+    (likes, bookmarks, ...) in the remainder are the held-out right answers.
+
+    Returns:
+        An EvalCase, or None when the user has too little data to evaluate.
+    """
+    ordered = sorted(interactions, key=lambda i: (i.created_at is None, i.created_at))
+    cut = int(len(ordered) * (1.0 - holdout_fraction))
+    train, test = ordered[:cut], ordered[cut:]
+    held = frozenset(
+        i.content_id for i in test if i.interaction_type.lower() in POSITIVE_TYPES or (i.rating or 0) >= 4
+    ) - {i.content_id for i in train}
+    if len(train) < min_train or len(held) < min_holdout:
+        return None
+    return EvalCase(
+        profile=UserProfile(interactions=tuple(train)),
+        history_items={i.content_id: items[i.content_id] for i in train if i.content_id in items},
+        held_out=held,
+    )
