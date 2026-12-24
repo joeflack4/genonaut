@@ -93,3 +93,17 @@ def test_evaluate_similarity_beats_tags_when_tags_are_uninformative():
     clip = evaluate(cases, pool, ScoringConfig(), k=10, now=NOW)
     assert clip["precision_at_k"] > base["precision_at_k"] + 0.3
     assert precision_at_k([1, 2, 3], frozenset({1, 3}), 3) == pytest.approx(2 / 3)
+
+
+def test_temporal_split_holds_out_latest_positives():
+    from genonaut_recommender.evaluation import temporal_split_case
+
+    inter = [Interaction(i, "like", created_at=NOW + timedelta(days=i)) for i in range(10)]
+    items = {i: feat(i, img=(1.0, 0.0)) for i in range(10)}
+    case = temporal_split_case(inter, items, holdout_fraction=0.3)
+    assert case.held_out == frozenset({7, 8, 9})
+    assert {i.content_id for i in case.profile.interactions} == set(range(7))
+    assert set(case.history_items) == set(range(7))
+    assert temporal_split_case(inter[:3], items) is None  # too little data
+    views = [Interaction(i, "view", created_at=NOW + timedelta(days=i)) for i in range(10)]
+    assert temporal_split_case(views, items) is None  # nothing positive to hold out
