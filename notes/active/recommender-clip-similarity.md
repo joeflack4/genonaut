@@ -12,7 +12,7 @@
   `Base.metadata`; access is raw SQL in `genonaut/api/services/embedding_store.py`.
 - **Embedding job**: Celery task `genonaut.worker.tasks.backfill_content_embeddings` embeds content lacking vectors
   (new + backlog), batch by batch. Image vectors come from the file at `content_data` when it exists on the worker;
-  otherwise only the prompt is embedded. Schedule it via the beat config (not enabled by default).
+  otherwise only the prompt is embedded. Queued per item right after generation (`embed_content_item`) and swept every 10 min by beat (`embed-backfill` in config/base.json); both skip quietly without torch or the pgvector table.
 - **Taste profile**: built per request in the engine from likes / ratings / bookmarks / interactions
   (see `recommender/README.md`).
 - **Blended score + candidates**: `similarity` joins the blend (weight 0.35); `load_candidates` also pulls the
@@ -36,5 +36,5 @@ adds ~10 ms per 600 candidates; the ANN query is index-backed.
 ## Not done / follow-ups
 - Real-data evaluation (needs embedded content + enough interactions) and tuning `weight_similarity`.
 - Verified against a real CLIP model download and a live pgvector database (needs the local DB; not run here).
-- Auto-trigger embedding when new content is created; beat schedule entry; text-to-image search by free-text query.
+- Text-to-image search by free-text query.
 - Embedding `content_items_auto` (blocked by the same FK limitation as recommendations).

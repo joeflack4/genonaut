@@ -14,18 +14,19 @@ from genonaut.embeddings.clip_embedder import Embedder, get_default_embedder
 logger = logging.getLogger(__name__)
 
 
-def backfill_embeddings(db: Session, batch_size: int = 32, after_id: int = 0, embedder: Optional[Embedder] = None) -> Dict[str, int]:
+def backfill_embeddings(db: Session, batch_size: int = 32, after_id: int = 0,
+                        embedder: Optional[Embedder] = None, only_ids=None) -> Dict[str, int]:
     """Embed up to ``batch_size`` content items missing embeddings and commit.
 
     Image embeddings use the item's ``content_data`` path when it points at an existing file; items whose file is
-    missing keep only a prompt embedding (and are retried later). Call repeatedly with ``after_id=last_id`` until
+    missing keep only a prompt embedding (and are retried later). ``only_ids`` restricts it to specific content ids (used right after content is created). Call repeatedly with ``after_id=last_id`` until
     ``processed`` is 0 (the Celery task does this).
 
     Returns:
         ``{"last_id": cursor for the next call, "processed": n_items, "images": n, "prompts": n, "image_files_missing": n}``.
     """
     embedder = embedder or get_default_embedder()
-    rows = missing_content(db, batch_size, after_id=after_id, model=embedder.model_id)
+    rows = missing_content(db, batch_size, after_id=after_id, only_ids=only_ids, model=embedder.model_id)
     stats = {"processed": len(rows), "images": 0, "prompts": 0, "image_files_missing": 0,
              "last_id": rows[-1][0] if rows else after_id}
     prompt_rows = [(r[0], r[3]) for r in rows if r[5] and r[3]]
