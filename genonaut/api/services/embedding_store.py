@@ -106,26 +106,31 @@ def nearest_content_ids(db: Session, taste: Dict[str, Sequence[float]], limit: i
     return merged[:limit]
 
 
-def missing_content(db: Session, limit: int, after_id: int = 0, model: str = CLIP_MODEL_ID) -> List[Tuple[int, Optional[str], str, str, bool, bool]]:
+def missing_content(db: Session, limit: int, after_id: int = 0, only_ids: Optional[Sequence[int]] = None, model: str = CLIP_MODEL_ID) -> List[Tuple[int, Optional[str], str, str, bool, bool]]:
     """Content items lacking an image and/or prompt embedding.
 
+    ``after_id`` is a cursor so items whose image file is missing don't block later ones; ``only_ids`` restricts to
+    specific ids.
+
     Returns:
-        Rows of ``(id, content_type, content_data, prompt, needs_image, needs_prompt)``, oldest ids first. ``after_id`` is a cursor so items whose image file is missing don't block later ones.
+        Rows of ``(id, content_type, content_data, prompt, needs_image, needs_prompt)``, oldest ids first.
     """
-    rows = db.execute(
-        text(
+    only_clause = "c.id = ANY(:only)" if only_ids is not None else "TRUE"
+    params = {"model": model, "n": limit, "after": after_id}
+    if only_ids is not None:
+        params["only"] = list(only_ids)
+    sql = (
             "SELECT c.id, c.content_type, c.content_data, c.prompt, "
             "NOT EXISTS (SELECT 1 FROM content_embeddings e WHERE e.content_id = c.id AND e.kind = 'image' "
             "  AND e.model = :model AND e.content_source = 'regular') AS needs_image, "
             "NOT EXISTS (SELECT 1 FROM content_embeddings e WHERE e.content_id = c.id AND e.kind = 'prompt' "
             "  AND e.model = :model AND e.content_source = 'regular') AS needs_prompt "
-            "FROM content_items c WHERE c.id > :after AND ("
+            "FROM content_items c WHERE c.id > :after AND {only_clause} AND ("
             "NOT EXISTS (SELECT 1 FROM content_embeddings e WHERE e.content_id = c.id AND e.kind = 'prompt' "
             "  AND e.model = :model AND e.content_source = 'regular') "
             "OR (c.content_type = 'image' AND NOT EXISTS (SELECT 1 FROM content_embeddings e "
             "  WHERE e.content_id = c.id AND e.kind = 'image' AND e.model = :model AND e.content_source = 'regular'))) "
             "ORDER BY c.id LIMIT :n"
-        ),
-        {"model": model, "n": limit, "after": after_id},
-    ).all()
+    ).replace("{only_clause}", only_clause)
+    rows = db.execute(text(sql), params).all()
     return [(r[0], r[1], r[2], r[3], bool(r[4]) and r[1] == "image", bool(r[5])) for r in rows]

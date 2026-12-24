@@ -260,6 +260,12 @@ def process_comfy_job(
         db.refresh(job)
         logger.info("Job %s completed successfully", job_id)
 
+        # Queue CLIP embedding for the new content (best-effort; the scheduled backfill is the safety net)
+        try:
+            embed_content_item.apply_async(args=[content_item.id], countdown=5)
+        except Exception as embed_error:
+            logger.warning("Could not queue embedding for content %s: %s", content_item.id, embed_error)
+
         # Publish "completed" status update
         publish_job_completed(job_id, content_id=content_item.id, output_paths=organized_paths)
 
@@ -1009,12 +1015,37 @@ def aggregate_generation_metrics_hourly(reference_time: Optional[str] = None) ->
         db.close()
 
 
+def _embedding_unavailable(exc: Exception) -> bool:
+    """True when embeddings can't run here (no torch/transformers, or no pgvector table): skip quietly."""
+    from sqlalchemy.exc import SQLAlchemyError
+    return isinstance(exc, (ImportError, SQLAlchemyError))
+
+
+@celery_app.task(name="genonaut.worker.tasks.embed_content_item")
+def embed_content_item(content_id: int) -> Dict[str, Any]:
+    """Create CLIP embeddings for one just-created content item (queued by the generation task)."""
+    from genonaut.embeddings.backfill import backfill_embeddings
+
+    db = next(get_database_session())
+    try:
+        return backfill_embeddings(db, batch_size=1, only_ids=[content_id])
+    except Exception as exc:  # embeddings are best-effort; the scheduled backfill retries
+        if not _embedding_unavailable(exc):
+            raise
+        db.rollback()
+        logger.info("Embedding for content %s skipped: %s", content_id, exc.__class__.__name__)
+        return {"skipped": exc.__class__.__name__}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="genonaut.worker.tasks.backfill_content_embeddings")
 def backfill_content_embeddings(batch_size: int = 32, max_batches: int = 20) -> Dict[str, Any]:
     """Create CLIP image/prompt embeddings for content that has none (new content and existing backlog).
 
-    Safe to schedule on a short interval: each run handles up to ``max_batches`` batches. Uses the embedder named by
-    ``GENONAUT_EMBEDDER`` (CLIP by default, runs locally; no paid API).
+    Scheduled every 10 minutes by beat (``embed-backfill`` in config); each run handles up to ``max_batches``
+    batches. Uses the embedder named by ``GENONAUT_EMBEDDER`` (CLIP by default, runs locally; no paid API). Where
+    torch/transformers or the ``content_embeddings`` table are missing it skips quietly instead of failing.
     """
     from genonaut.embeddings.backfill import backfill_embeddings
 
@@ -1030,5 +1061,11 @@ def backfill_content_embeddings(batch_size: int = 32, max_batches: int = 20) -> 
             for key in total:
                 total[key] += stats[key]
         return total
+    except Exception as exc:
+        if not _embedding_unavailable(exc):
+            raise
+        db.rollback()
+        logger.info("Embedding backfill skipped: %s", exc.__class__.__name__)
+        return {"skipped": exc.__class__.__name__}
     finally:
         db.close()

@@ -98,6 +98,14 @@
           "minute": 0
         }
       },
+      "embed-backfill": {
+        "_comment": "Create CLIP embeddings for content missing them; skips quietly without torch/pgvector (every 10 minutes)",
+        "enabled": true,
+        "task": "genonaut.worker.tasks.backfill_content_embeddings",
+        "schedule": {
+          "minute": "*/10"
+        }
+      },
       "transfer-route-analytics": {
         "_comment": "Transfer route analytics from Redis to PostgreSQL (runs every 10 minutes)",
         "enabled": true,
