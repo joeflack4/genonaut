@@ -24,6 +24,8 @@ class ContentFeatures:
         content_type: Media type, e.g. "image", "text".
         quality_score: Quality score in [0, 1]. Values outside the range are clamped.
         created_at: When the item was created. Used for the freshness component.
+        image_embedding: Optional CLIP embedding of the image (any length; compared by cosine).
+        prompt_embedding: Optional CLIP embedding of the prompt text, same space as the image embedding.
     """
 
     content_id: ContentId
@@ -31,6 +33,8 @@ class ContentFeatures:
     content_type: Optional[str] = None
     quality_score: Optional[float] = None
     created_at: Optional[datetime] = None
+    image_embedding: Optional[Tuple[float, ...]] = None
+    prompt_embedding: Optional[Tuple[float, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +113,9 @@ class ScoringConfig:
         weight_quality: Component weight for quality score.
         weight_content_type: Component weight for content-type preference.
         weight_freshness: Component weight for freshness.
+        weight_similarity: Component weight for CLIP similarity. Only applied to candidates (and users) that have
+            embeddings; otherwise it is dropped and the other weights are renormalized (tag-affinity-v1 fallback).
+        similarity_scale: Steepness of the cosine -> [0, 1] mapping ``(tanh(scale * cos) + 1) / 2``.
         freshness_half_life_days: Age at which the freshness component halves. 0 or less disables it (neutral 0.5).
         exclude_seen: Drop candidates the user has already interacted with.
         top_tags_in_explanation: How many contributing tags to report per scored item.
@@ -126,6 +133,8 @@ class ScoringConfig:
     weight_quality: float = 0.15
     weight_content_type: float = 0.1
     weight_freshness: float = 0.15
+    weight_similarity: float = 0.35
+    similarity_scale: float = 2.0
     freshness_half_life_days: float = 14.0
     exclude_seen: bool = True
     top_tags_in_explanation: int = 3
@@ -138,7 +147,7 @@ class ScoredContent:
     Attributes:
         content_id: The candidate's id.
         score: Final score in [0, 1].
-        components: Per-component scores in [0, 1] (tag, quality, content_type, freshness).
+        components: Per-component scores in [0, 1] (tag, quality, content_type, freshness, and similarity when embeddings exist).
         top_tags: Tags that contributed most to the tag component, as (tag_id, contribution) pairs.
         cold_start: True if the user had no preference signals, so tag/type components were neutral.
     """

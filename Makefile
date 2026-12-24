@@ -1,5 +1,5 @@
 # Common development tasks and utilities
-.PHONY: help test-recommender init-all init-dev init-demo init-test reset-db-1-data--demo reset-db-1-data--test reset-db-2-schema--demo \
+.PHONY: help embed-backfill test-recommender init-all init-dev init-demo init-test reset-db-1-data--demo reset-db-1-data--test reset-db-2-schema--demo \
 reset-db-2-schema--test reset-db-3-schema-and-history--demo reset-db-3-schema-and-history--test re-seed-demo \
 re-seed-demo-force seed-from-gen-demo seed-from-gen-test seed-static-demo seed-static-test export-demo-data \
 export-demo-seed import-demo-seed-to-test refresh-test-seed-from-demo test \
@@ -468,6 +468,10 @@ test-unit:
 	@echo "Running unit tests (no external dependencies required)..."
 	@echo "Testing: Pydantic models, utilities, exceptions, configuration"
 	pytest test/api/unit/ -v --durations=0 --durations-min=0.5
+
+embed-backfill:
+	@echo "Embedding content that lacks CLIP embeddings (needs torch, transformers, pillow)..."
+	python -c "from genonaut.worker.tasks import backfill_content_embeddings as t; print(t(batch_size=32, max_batches=1000))"
 
 test-recommender:
 	@echo "Running recommender engine subproject tests (no external dependencies required)..."

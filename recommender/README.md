@@ -97,3 +97,18 @@ make test-recommender
 - [ ] Collaborative signal (users with similar tag affinity)
 - [ ] Offline evaluation harness (precision@k on held-out interactions)
 - [ ] Support `content_items_auto` once recommendations can reference it
+
+## CLIP similarity (optional fifth component)
+
+Candidates and history items can carry `image_embedding` / `prompt_embedding` (CLIP vectors; any length, compared by
+cosine). When present:
+
+- **Taste vectors**: the user's image and prompt taste are each the normalized sum of `signal * time_decay *
+  unit(embedding)` over their interactions (likes/bookmarks pull toward content, dislikes push away).
+- **`similarity` component**: mean cosine of the candidate to the taste vector of each modality both have, mapped by
+  `(tanh(similarity_scale * cos) + 1) / 2`; blended with `weight_similarity` (default 0.35).
+- **Fallback**: a candidate (or a user) without embeddings simply has no `similarity` component, and the remaining
+  weights are renormalized, so the result is exactly `tag-affinity-v1` (`weight_similarity=0` forces that).
+
+`genonaut_recommender.evaluation` has `evaluate(cases, candidates, config, k)` for precision@k on held-out positive
+interactions and per-user latency. See `notes/active/recommender-clip-similarity.md` for the results.

@@ -6,12 +6,14 @@ The final score blends four components, each in [0, 1]:
 - quality: the candidate's quality score
 - content_type: the share of the user's positive interactions on this content type (0.5 when unknown)
 - freshness: exponential decay on the candidate's age
+- similarity (optional): CLIP similarity of the candidate's image / prompt embeddings to the user's taste vectors.
+  Dropped (weights renormalized) for candidates or users without embeddings, giving plain tag-affinity-v1 scores.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Collection, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -22,6 +24,7 @@ from .affinity import (
     effective_tag_affinity,
     half_life_decay,
 )
+from .similarity import Vector, build_taste_vectors, similarity_component
 from .models import ContentFeatures, ContentId, ScoredContent, ScoringConfig, TagId, UserProfile
 
 ALGORITHM_VERSION = "tag-affinity-v1"
@@ -39,6 +42,7 @@ class UserContext:
         seen_content_ids: Items the user already interacted with.
         cold_start: True if the user has no preference signals.
         now: Reference time.
+        taste_vectors: CLIP taste vectors per modality ("image", "prompt"); empty when there are no embeddings.
     """
 
     tag_affinity: Mapping[TagId, float]
@@ -47,6 +51,7 @@ class UserContext:
     seen_content_ids: frozenset
     cold_start: bool
     now: datetime
+    taste_vectors: Mapping[str, Vector] = field(default_factory=dict)
 
 
 def build_user_context(
@@ -78,6 +83,7 @@ def build_user_context(
         seen_content_ids=frozenset(i.content_id for i in profile.interactions),
         cold_start=not profile.has_signals(),
         now=reference,
+        taste_vectors=build_taste_vectors(profile, history_items, config, reference),
     )
 
 
@@ -183,6 +189,12 @@ def score_content(item: ContentFeatures, context: UserContext, config: ScoringCo
         "content_type": config.weight_content_type,
         "freshness": config.weight_freshness,
     }
+
+    # CLIP similarity only joins the blend when both sides have embeddings; otherwise this is tag-affinity-v1
+    similarity = similarity_component(item, context.taste_vectors, config)
+    if similarity is not None and config.weight_similarity > 0:
+        components["similarity"] = similarity
+        weights["similarity"] = config.weight_similarity
 
     # Weighted mean of the components; weights are normalized so only ratios matter
     total_weight = sum(max(0.0, w) for w in weights.values())

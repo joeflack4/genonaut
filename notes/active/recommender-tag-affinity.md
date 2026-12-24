@@ -24,7 +24,7 @@ Replaces the placeholder scoring (baseline + content-type boost + random) in
 - [x] Install wiring: `make install`, Dockerfile, README
 - [ ] Diversity re-ranking (MMR) so one tag doesn't dominate a list
 - [ ] Recommend `content_items_auto` (needs FK/schema change on `recommendations`)
-- [ ] Offline evaluation harness (precision@k on held-out interactions)
+- [x] Offline evaluation harness (precision@k on held-out interactions): `genonaut_recommender.evaluation`; real-data run still open (see `recommender-clip-similarity.md`)
 - [ ] Collaborative signal (similar users)
 - [ ] Periodic generation via Celery Beat instead of on-request only
 
