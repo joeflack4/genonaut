@@ -681,13 +681,6 @@ migrate-demo:
 	echo "📦 Running database migration..." && \
 	DATABASE_URL="$$DB_URL" ALEMBIC_SQLALCHEMY_URL="$$DB_URL" alembic upgrade head
 
-# TODO temp
-migrate-demo-temp:
-	@DB_URL=postgresql://genonaut_admin:chocolateRainbows858@localhost:5432/genonaut_demo_restoretest && \
-	python -m genonaut.db.schema_extensions install "$$DB_URL" && \
-	echo "📦 Running database migration..." && \
-	DATABASE_URL="$$DB_URL" ALEMBIC_SQLALCHEMY_URL="$$DB_URL" alembic upgrade head
-
 migrate-test:
 	@DB_URL=$$(python -c "from genonaut.db.utils import get_database_url; print(get_database_url('test'))") && \
 	python -m genonaut.db.schema_extensions install "$$DB_URL" && \
